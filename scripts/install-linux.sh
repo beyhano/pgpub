@@ -1,9 +1,10 @@
 #!/bin/sh
 # pgbackup Linux installer (fully static musl binaries from beyhano/pgpub).
+# Supports systemd (Debian/Ubuntu/Fedora/Arch/Raspberry Pi OS) and OpenRC (Alpine Linux).
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/beyhano/pgpub/main/scripts/install-linux.sh | sudo sh
-#   ... | sudo sh -s -- --version v0.1.0
+#   ... | sudo sh -s -- --version v0.1.13
 #   ... | sudo sh -s -- --uninstall [--purge]
 #
 # Requires: curl, tar, sha256sum (coreutils).
@@ -15,8 +16,11 @@ DATA_DIR="/var/lib/pgbackup"
 CONF_DIR="/etc/pgbackup"
 CONF="$CONF_DIR/pgbackup.env"
 SERVICE="/etc/systemd/system/pgbackup.service"
+OPENRC_FILE="/etc/init.d/pgbackup"
+OPENRC_LOG="/var/log/pgbackup.log"
 VERSION=""
 ACTION="install"
+PURGE=0
 
 usage() {
   cat <<'EOF'
@@ -32,17 +36,24 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION="${2:-}"; shift 2 ;;
     --uninstall) ACTION="uninstall"; shift ;;
-    --purge) ACTION="purge"; shift ;;
+    --purge) PURGE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage; exit 1 ;;
   esac
 done
-if [ "$ACTION" = "purge" ]; then ACTION="uninstall"; PURGE=1; fi
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "Please run as root (sudo)." >&2
   exit 1
 fi
+
+has_systemd() {
+  command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]
+}
+
+has_openrc() {
+  command -v rc-service >/dev/null 2>&1 && command -v rc-update >/dev/null 2>&1
+}
 
 detect_arch() {
   m="$(uname -m)"
@@ -56,22 +67,28 @@ detect_arch() {
 }
 
 stop_service() {
-  if command -v systemctl >/dev/null 2>&1; then
+  if has_systemd; then
     systemctl stop pgbackup 2>/dev/null || true
     systemctl disable pgbackup 2>/dev/null || true
+  fi
+  if has_openrc && [ -x "$OPENRC_FILE" ]; then
+    rc-service pgbackup stop 2>/dev/null || true
+    rc-update del pgbackup default 2>/dev/null || true
   fi
 }
 
 uninstall() {
   stop_service
-  rm -f "$SERVICE" 2>/dev/null || true
-  if command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload 2>/dev/null || true; fi
+  rm -f "$SERVICE" "$OPENRC_FILE" 2>/dev/null || true
+  if has_systemd; then systemctl daemon-reload 2>/dev/null || true; fi
   rm -f /usr/local/bin/pgbackup 2>/dev/null || true
   rm -rf "$INSTALL_DIR"
-  if [ "$ACTION" = "uninstall" ] && [ "${PURGE:-0}" = "1" ]; then
-    rm -rf "$DATA_DIR" "$CONF_DIR"
+  if [ "$PURGE" = "1" ]; then
+    rm -rf "$DATA_DIR" "$CONF_DIR" "$OPENRC_LOG"
+    echo "pgbackup uninstalled and purged (removed data/config)."
+  else
+    echo "pgbackup uninstalled (data/config kept). Use --uninstall --purge to remove them."
   fi
-  echo "pgbackup uninstalled (data/config kept). Use --purge to remove them."
 }
 
 gen_key() {
@@ -110,7 +127,13 @@ tar -xzf "$TMP/asset.tgz" -C "$TMP"
 SRC="$(find "$TMP" -maxdepth 2 -type f -name pgbackup | head -n1)"
 [ -n "$SRC" ] || { echo "binary not found in archive" >&2; exit 1; }
 
-mkdir -p "$INSTALL_DIR" "$DATA_DIR" "$CONF_DIR"
+if has_systemd && systemctl is-active --quiet pgbackup 2>/dev/null; then
+  systemctl stop pgbackup
+elif has_openrc && [ -x "$OPENRC_FILE" ] && rc-service pgbackup status >/dev/null 2>&1; then
+  rc-service pgbackup stop
+fi
+
+mkdir -p "$INSTALL_DIR" "$DATA_DIR" "$DATA_DIR/backups" "$CONF_DIR"
 install -m 0755 "$SRC" "$INSTALL_DIR/pgbackup"
 ln -sf "$INSTALL_DIR/pgbackup" /usr/local/bin/pgbackup
 
@@ -127,7 +150,7 @@ EOF
   echo "Created config at $CONF (edit SERVER_PORT etc. as needed)."
 fi
 
-if command -v systemctl >/dev/null 2>&1; then
+if has_systemd; then
   cat > "$SERVICE" <<EOF
 [Unit]
 Description=pgbackup (PostgreSQL/MySQL backup manager)
@@ -148,11 +171,50 @@ EOF
   systemctl daemon-reload
   systemctl enable pgbackup >/dev/null 2>&1 || true
   systemctl restart pgbackup
-  echo "Installed and started the pgbackup service."
+  echo "Installed and started the pgbackup service (systemd)."
   echo "  status: systemctl status pgbackup"
   echo "  logs:   journalctl -u pgbackup -f"
+elif has_openrc; then
+  touch "$OPENRC_LOG"
+  chmod 0640 "$OPENRC_LOG"
+  cat > "$OPENRC_FILE" <<EOF
+#!/sbin/openrc-run
+
+name="pgbackup"
+description="pgbackup (PostgreSQL/MySQL backup manager)"
+supervisor="supervise-daemon"
+command="${INSTALL_DIR}/pgbackup"
+directory="${DATA_DIR}"
+respawn_delay=3
+respawn_max=0
+output_log="${OPENRC_LOG}"
+error_log="${OPENRC_LOG}"
+
+if [ -f "${CONF}" ]; then
+  set -a
+  . "${CONF}"
+  set +a
+fi
+
+depend() {
+  need net
+  after firewall
+}
+EOF
+  chmod 0755 "$OPENRC_FILE"
+  rc-update add pgbackup default >/dev/null 2>&1 || true
+  rc-service pgbackup restart
+  sleep 1
+  if rc-service pgbackup status >/dev/null 2>&1; then
+    echo "Installed and started the pgbackup service (OpenRC)."
+    echo "  status: rc-service pgbackup status"
+    echo "  logs:   tail -f ${OPENRC_LOG}"
+  else
+    echo "pgbackup OpenRC service failed to start. Check logs: tail -n 50 ${OPENRC_LOG}" >&2
+    exit 1
+  fi
 else
-  echo "Installed to $INSTALL_DIR/pgbackup (no systemd; run manually):"
+  echo "Installed to $INSTALL_DIR/pgbackup (no systemd/OpenRC detected; run manually):"
   echo "  set -a; . $CONF; set +a; $INSTALL_DIR/pgbackup"
 fi
 

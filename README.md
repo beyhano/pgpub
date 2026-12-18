@@ -4,9 +4,9 @@ Public binary distribution and installer repository for **pgbackup** — a singl
 
 ## Quick Install
 
-### Linux (Static `musl`, `systemd`)
+### Linux (Static `musl`, `systemd` & Alpine `OpenRC`)
 
-Works with POSIX `/bin/sh` (`curl`, `tar`, and `sha256sum` required). Automatically detects CPU architecture, verifies `SHA256SUMS.txt`, creates `/etc/pgbackup/pgbackup.env` with a random `ENCRYPTION_KEY`, installs `/opt/pgbackup/pgbackup`, and starts `pgbackup.service`:
+Works with POSIX `/bin/sh` (`curl`, `tar`, and `sha256sum` required). Automatically detects CPU architecture, verifies `SHA256SUMS.txt`, creates `/etc/pgbackup/pgbackup.env` with a random `ENCRYPTION_KEY`, installs `/opt/pgbackup/pgbackup`, and configures a `systemd` or Alpine `OpenRC` service:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/beyhano/pgpub/main/scripts/install-linux.sh | sudo sh
@@ -53,14 +53,23 @@ Install a specific release version:
 | SQLite DB & Backups | `/var/lib/pgbackup/` |
 | Binary & Symlink | `/opt/pgbackup/pgbackup` → `/usr/local/bin/pgbackup` |
 | Systemd Unit | `/etc/systemd/system/pgbackup.service` |
+| OpenRC Service & Log (Alpine) | `/etc/init.d/pgbackup` · `/var/log/pgbackup.log` |
 
+**Debian / Ubuntu / Fedora / Arch / Raspberry Pi OS (`systemd`):**
 ```sh
 sudo systemctl status pgbackup
 sudo systemctl restart pgbackup
 sudo journalctl -u pgbackup -f
 ```
 
-*(On systems without `systemd`, run manually after install: `set -a; . /etc/pgbackup/pgbackup.env; set +a; /opt/pgbackup/pgbackup`.)*
+**Alpine Linux (`OpenRC`):**
+```sh
+sudo rc-service pgbackup status
+sudo rc-service pgbackup restart
+tail -f /var/log/pgbackup.log
+```
+
+*(On minimal containers without `systemd` or `OpenRC`, run manually after install: `set -a; . /etc/pgbackup/pgbackup.env; set +a; /opt/pgbackup/pgbackup`.)*
 
 ## Upgrade & Uninstall
 
