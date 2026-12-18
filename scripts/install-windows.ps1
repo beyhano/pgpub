@@ -63,14 +63,20 @@ try {
     $actual = (Get-FileHash (Join-Path $tmp $asset) -Algorithm SHA256).Hash.ToLower()
     if ($expected -ne $actual) { throw "checksum mismatch" }
 
-    Expand-Archive -Path (Join-Path $tmp $asset) -DestinationPath $tmp -Force
-    $inner = Get-ChildItem $tmp -Directory | Where-Object { Test-Path (Join-Path $_.FullName "pgbackup.exe") } | Select-Object -First 1
-    if (-not $inner) { throw "pgbackup.exe not found in archive" }
+    $extractDir = Join-Path $tmp "extract"
+    Expand-Archive -Path (Join-Path $tmp $asset) -DestinationPath $extractDir -Force
+    if (Test-Path (Join-Path $extractDir "pgbackup.exe")) {
+        $sourceDir = $extractDir
+    } else {
+        $inner = Get-ChildItem $extractDir -Directory | Where-Object { Test-Path (Join-Path $_.FullName "pgbackup.exe") } | Select-Object -First 1
+        if (-not $inner) { throw "pgbackup.exe not found in archive" }
+        $sourceDir = $inner.FullName
+    }
 
     Get-Process pgbackup -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 400
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-    Copy-Item (Join-Path $inner.FullName "*") $InstallDir -Recurse -Force
+    Copy-Item (Join-Path $sourceDir "*") $InstallDir -Recurse -Force
 
     $envFile = Join-Path $InstallDir ".env"
     if (-not (Test-Path $envFile)) {

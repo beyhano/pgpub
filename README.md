@@ -1,37 +1,97 @@
 # pgbackup Releases
 
-Public release/installer repository for **pgbackup** — a single-executable
-PostgreSQL/MySQL backup manager with an embedded web UI.
+Public binary distribution and installer repository for **pgbackup** — a single-executable PostgreSQL & MySQL/MariaDB backup manager with an embedded web UI.
 
-## Downloads
+## Quick Install
 
-All Linux builds are **fully static `musl`** binaries (run on any distro:
-Alpine, Debian/Ubuntu, Fedora, Arch, Raspberry Pi OS, containers). Windows is a standalone `.exe`.
+### Linux (Static `musl`, `systemd`)
 
-- `linux-x86_64.tar.gz` — 64-bit Intel/AMD Linux (static musl)
-- `linux-aarch64.tar.gz` — 64-bit ARM Linux (Raspberry Pi 3/4/5, ARM servers)
-- `linux-armv7.tar.gz` — 32-bit ARMv7 Linux
-- `linux-i686.tar.gz` — 32-bit x86 Linux
-- `windows-x86_64.zip` — 64-bit Windows
-- `SHA256SUMS.txt` — verify with `sha256sum -c SHA256SUMS.txt`
+Works with POSIX `/bin/sh` (`curl`, `tar`, and `sha256sum` required). Automatically detects CPU architecture, verifies `SHA256SUMS.txt`, creates `/etc/pgbackup/pgbackup.env` with a random `ENCRYPTION_KEY`, installs `/opt/pgbackup/pgbackup`, and starts `pgbackup.service`:
 
-## Install
-
-Linux (fully static musl; installs a systemd service under /opt/pgbackup):
-
-\\\sh
+```sh
 curl -fsSL https://raw.githubusercontent.com/beyhano/pgpub/main/scripts/install-linux.sh | sudo sh
-\\\
+```
 
-Windows (installs to %LOCALAPPDATA%\PGBackup, no admin required):
+Install a specific release version:
 
-\\\powershell
+```sh
+curl -fsSL https://raw.githubusercontent.com/beyhano/pgpub/main/scripts/install-linux.sh | sudo sh -s -- --version v0.1.13
+```
+
+### Windows (x64, No Admin Required)
+
+Downloads the latest release, verifies `SHA256SUMS.txt`, installs to `%LOCALAPPDATA%\PGBackup`, creates `.env` with a random `ENCRYPTION_KEY`, adds a Start Menu shortcut, and launches the app:
+
+```powershell
 irm https://raw.githubusercontent.com/beyhano/pgpub/main/scripts/install-windows.ps1 | iex
-\\\
+```
 
-## First run
-1. Extract the archive for your platform.
-2. Copy `.env.example` to `.env` and set `ENCRYPTION_KEY` (`openssl rand -hex 32`).
-3. Provision DB client tools: `scripts/fetch-pgsql.ps1` / `scripts/fetch-mysql.ps1`
-   (Windows x64) or install `postgresql-client` / `mysql-client` from your package manager.
-4. Run `./pgbackup` and open `http://127.0.0.1:8086`.
+Install a specific release version:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/beyhano/pgpub/main/scripts/install-windows.ps1))) -Version v0.1.13
+```
+
+## First Run & Database Client Tools
+
+1. Open the web dashboard at `http://<server-ip>:8086` (or `http://127.0.0.1:8086` locally).
+2. Create the initial admin account on the first-run setup screen (authentication is always enabled).
+3. Provision database CLI tools (`pg_dump`/`pg_restore` and/or `mysqldump`/`mysql`) if not already installed:
+   - **Debian / Ubuntu:** `sudo apt-get install -y postgresql-client default-mysql-client`
+   - **Alpine Linux:** `sudo apk add postgresql-client mariadb-client`
+   - **Windows (PowerShell inside `%LOCALAPPDATA%\PGBackup`):**
+     ```powershell
+     .\scripts\fetch-pgsql.ps1
+     .\scripts\fetch-mysql.ps1
+     ```
+
+## Configuration, Service & Logs (Linux)
+
+| Item | Path |
+|------|------|
+| Config & `ENCRYPTION_KEY` | `/etc/pgbackup/pgbackup.env` |
+| SQLite DB & Backups | `/var/lib/pgbackup/` |
+| Binary & Symlink | `/opt/pgbackup/pgbackup` → `/usr/local/bin/pgbackup` |
+| Systemd Unit | `/etc/systemd/system/pgbackup.service` |
+
+```sh
+sudo systemctl status pgbackup
+sudo systemctl restart pgbackup
+sudo journalctl -u pgbackup -f
+```
+
+*(On systems without `systemd`, run manually after install: `set -a; . /etc/pgbackup/pgbackup.env; set +a; /opt/pgbackup/pgbackup`.)*
+
+## Upgrade & Uninstall
+
+- **Upgrade (Linux or Windows):** Re-run the install one-liner above. Existing `.env` / `pgbackup.env`, database, and backups are preserved.
+- **Uninstall Linux (keeps config & backups):**
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/beyhano/pgpub/main/scripts/install-linux.sh | sudo sh -s -- --uninstall
+  ```
+- **Uninstall Linux (removes everything including config & backups):**
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/beyhano/pgpub/main/scripts/install-linux.sh | sudo sh -s -- --uninstall --purge
+  ```
+- **Uninstall Windows:**
+  ```powershell
+  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/beyhano/pgpub/main/scripts/install-windows.ps1))) -Uninstall
+  ```
+
+## Prebuilt Binaries & Manual Install
+
+All Linux binaries are **fully static `musl`** executables (zero runtime library dependencies; compatible with Alpine, Debian, Ubuntu, Fedora, Arch, Raspberry Pi OS, and minimal containers).
+
+| Platform | Archive |
+|----------|---------|
+| Linux x86_64 (64-bit Intel/AMD) | `pgbackup-<tag>-linux-x86_64.tar.gz` |
+| Linux ARM64 (Raspberry Pi 3/4/5, ARM VPS) | `pgbackup-<tag>-linux-aarch64.tar.gz` |
+| Linux ARMv7 (32-bit ARM) | `pgbackup-<tag>-linux-armv7.tar.gz` |
+| Linux i686 (32-bit x86) | `pgbackup-<tag>-linux-i686.tar.gz` |
+| Windows x86_64 (64-bit standalone `.exe`) | `pgbackup-<tag>-windows-x86_64.zip` |
+| Checksums | `SHA256SUMS.txt` |
+
+Manual steps:
+1. Download the archive and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/beyhano/pgpub/releases).
+2. Verify the checksum (`sha256sum -c SHA256SUMS.txt` on Linux, or `Get-FileHash <archive> -Algorithm SHA256` on Windows) and extract.
+3. Copy `.env.example` to `.env`, set `ENCRYPTION_KEY` (`openssl rand -hex 32`), and run `./pgbackup` (or `pgbackup.exe`).
