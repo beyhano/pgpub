@@ -12,7 +12,8 @@ param(
     [string]$Version = "latest",
     [switch]$Uninstall,
     [switch]$Purge,
-    [switch]$NoRun
+    [switch]$NoRun,
+    [switch]$NoDbTools
 )
 
 $ErrorActionPreference = "Stop"
@@ -100,6 +101,27 @@ try {
     $sc.WorkingDirectory = $InstallDir
     $sc.IconLocation = $ExePath
     $sc.Save()
+
+    if (-not $NoDbTools) {
+        $fetchPg = Join-Path $InstallDir "scripts\fetch-pgsql.ps1"
+        if (Test-Path -LiteralPath $fetchPg) {
+            Write-Host "Provisioning PostgreSQL client tools (pg_dump / pg_restore) ..."
+            try {
+                & $fetchPg
+            } catch {
+                Write-Warning "Could not auto-provision PostgreSQL client tools: $($_.Exception.Message)"
+            }
+        }
+        $fetchMy = Join-Path $InstallDir "scripts\fetch-mysql.ps1"
+        if (Test-Path -LiteralPath $fetchMy) {
+            Write-Host "Provisioning MySQL/MariaDB client tools (mysqldump / mysql) ..."
+            try {
+                & $fetchMy
+            } catch {
+                Write-Warning "Could not auto-provision MySQL/MariaDB client tools: $($_.Exception.Message)"
+            }
+        }
+    }
 
     Write-Host "Installed to $InstallDir"
     if (-not $NoRun) {

@@ -21,11 +21,13 @@ OPENRC_LOG="/var/log/pgbackup.log"
 VERSION=""
 ACTION="install"
 PURGE=0
+INSTALL_DB_TOOLS=1
 
 usage() {
   cat <<'EOF'
 pgbackup installer
   --version <vX.Y.Z>   install a specific release (default: latest)
+  --no-db-tools        skip automatic installation of PostgreSQL/MySQL client tools
   --uninstall          remove the program (keeps data/config)
   --purge              with --uninstall, also remove data and config
   -h, --help           show this help
@@ -35,6 +37,7 @@ EOF
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION="${2:-}"; shift 2 ;;
+    --no-db-tools) INSTALL_DB_TOOLS=0; shift ;;
     --uninstall) ACTION="uninstall"; shift ;;
     --purge) PURGE=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -96,6 +99,60 @@ gen_key() {
   else od -An -tx1 -N32 /dev/urandom | tr -d ' \n'; fi
 }
 
+install_db_clients() {
+  if [ "$INSTALL_DB_TOOLS" != "1" ]; then
+    echo "Skipping automatic DB client tools installation (--no-db-tools)."
+    return 0
+  fi
+
+  have_pg=0
+  if command -v pg_dump >/dev/null 2>&1 && command -v pg_restore >/dev/null 2>&1; then
+    have_pg=1
+  fi
+
+  have_mysql=0
+  if command -v mysqldump >/dev/null 2>&1 || command -v mariadb-dump >/dev/null 2>&1; then
+    have_mysql=1
+  fi
+
+  # On Alpine Linux, MySQL 8 caching_sha2_password auth requires mariadb-connector-c
+  # even when mariadb-client is already installed.
+  need_alpine_plugin=0
+  if command -v apk >/dev/null 2>&1 && [ ! -f /usr/lib/mariadb/plugin/caching_sha2_password.so ]; then
+    need_alpine_plugin=1
+  fi
+
+  if [ "$have_pg" = "1" ] && [ "$have_mysql" = "1" ] && [ "$need_alpine_plugin" = "0" ]; then
+    echo "PostgreSQL and MySQL/MariaDB client tools already installed."
+    return 0
+  fi
+
+  echo "Installing PostgreSQL and MySQL/MariaDB client tools ..."
+  if command -v apk >/dev/null 2>&1; then
+    apk add --no-cache postgresql-client mariadb-client mariadb-connector-c \
+      || echo "Warning: could not auto-install some DB client packages via apk." >&2
+  elif command -v apt-get >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq \
+      && (DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql-client default-mysql-client \
+          || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql-client mariadb-client) \
+      || echo "Warning: could not auto-install some DB client packages via apt-get." >&2
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y -q postgresql mariadb \
+      || echo "Warning: could not auto-install some DB client packages via dnf." >&2
+  elif command -v yum >/dev/null 2>&1; then
+    yum install -y -q postgresql mariadb \
+      || echo "Warning: could not auto-install some DB client packages via yum." >&2
+  elif command -v pacman >/dev/null 2>&1; then
+    pacman -Sy --noconfirm --needed postgresql-libs mariadb-clients \
+      || echo "Warning: could not auto-install some DB client packages via pacman." >&2
+  elif command -v zypper >/dev/null 2>&1; then
+    zypper --non-interactive install -y postgresql mariadb-client \
+      || echo "Warning: could not auto-install some DB client packages via zypper." >&2
+  else
+    echo "Warning: unknown package manager; install pg_dump/pg_restore and mysqldump/mariadb-dump manually." >&2
+  fi
+}
+
 if [ "$ACTION" = "uninstall" ]; then
   uninstall
   exit 0
@@ -136,6 +193,8 @@ fi
 mkdir -p "$INSTALL_DIR" "$DATA_DIR" "$DATA_DIR/backups" "$CONF_DIR"
 install -m 0755 "$SRC" "$INSTALL_DIR/pgbackup"
 ln -sf "$INSTALL_DIR/pgbackup" /usr/local/bin/pgbackup
+
+install_db_clients
 
 if [ ! -f "$CONF" ]; then
   KEY="$(gen_key)"

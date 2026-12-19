@@ -6,7 +6,7 @@ Public binary distribution and installer repository for **pgbackup** — a singl
 
 ### Linux (Static `musl`, `systemd` & Alpine `OpenRC`)
 
-Works with POSIX `/bin/sh` (`curl`, `tar`, and `sha256sum` required). Automatically detects CPU architecture, verifies `SHA256SUMS.txt`, creates `/etc/pgbackup/pgbackup.env` with a random `ENCRYPTION_KEY`, installs `/opt/pgbackup/pgbackup`, and configures a `systemd` or Alpine `OpenRC` service:
+Works with POSIX `/bin/sh` (`curl`, `tar`, and `sha256sum` required). Automatically detects CPU architecture and distro package manager (`apk`, `apt-get`, `dnf`/`yum`, `pacman`, `zypper`), installs PostgreSQL & MySQL/MariaDB client tools (including Alpine `mariadb-connector-c` for MySQL 8 `caching_sha2_password` auth), verifies `SHA256SUMS.txt`, creates `/etc/pgbackup/pgbackup.env` with a random `ENCRYPTION_KEY`, installs `/opt/pgbackup/pgbackup`, and configures a `systemd` or Alpine `OpenRC` service:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/beyhano/pgpub/main/scripts/install-linux.sh | sudo sh
@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/beyhano/pgpub/main/scripts/install-
 
 ### Windows (x64, No Admin Required)
 
-Downloads the latest release, verifies `SHA256SUMS.txt`, installs to `%LOCALAPPDATA%\PGBackup`, creates `.env` with a random `ENCRYPTION_KEY`, adds a Start Menu shortcut, and launches the app:
+Downloads the latest release, verifies `SHA256SUMS.txt`, installs to `%LOCALAPPDATA%\PGBackup`, automatically provisions portable PostgreSQL & MySQL/MariaDB client binaries (`pg_dump`/`pg_restore`/`mysqldump`), creates `.env` with a random `ENCRYPTION_KEY`, adds a Start Menu shortcut, and launches the app:
 
 ```powershell
 irm https://raw.githubusercontent.com/beyhano/pgpub/main/scripts/install-windows.ps1 | iex
@@ -32,18 +32,11 @@ Install a specific release version:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/beyhano/pgpub/main/scripts/install-windows.ps1))) -Version v0.1.13
 ```
 
-## First Run & Database Client Tools
+## First Run
 
 1. Open the web dashboard at `http://<server-ip>:8086` (or `http://127.0.0.1:8086` locally).
 2. Create the initial admin account on the first-run setup screen (authentication is always enabled).
-3. Provision database CLI tools (`pg_dump`/`pg_restore` and/or `mysqldump`/`mysql`) if not already installed:
-   - **Debian / Ubuntu:** `sudo apt-get install -y postgresql-client default-mysql-client`
-   - **Alpine Linux:** `sudo apk add postgresql-client mariadb-client`
-   - **Windows (PowerShell inside `%LOCALAPPDATA%\PGBackup`):**
-     ```powershell
-     .\scripts\fetch-pgsql.ps1
-     .\scripts\fetch-mysql.ps1
-     ```
+3. Start adding PostgreSQL or MySQL/MariaDB servers — client tools are already provisioned automatically by the installer. *(Pass `--no-db-tools` on Linux or `-NoDbTools` on Windows to skip auto-provisioning.)*
 
 ## Configuration, Service & Logs (Linux)
 
