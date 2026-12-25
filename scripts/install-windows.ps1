@@ -89,7 +89,8 @@ try {
             "SERVER_PORT=8086",
             "DATABASE_URL=sqlite://$dataDb",
             "BACKUP_DIR=$backups",
-            "MAX_CONCURRENT_BACKUPS=3"
+            "MAX_CONCURRENT_BACKUPS=6",
+            "MAX_CONCURRENT_BACKUPS_PER_SERVER=2"
         ) -join "`r`n"
         Set-Content -LiteralPath $envFile -Value $content -Encoding ascii
         Write-Host "Created .env with a random ENCRYPTION_KEY."
