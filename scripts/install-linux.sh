@@ -99,6 +99,69 @@ gen_key() {
   else od -An -tx1 -N32 /dev/urandom | tr -d ' \n'; fi
 }
 
+# Read the last active (uncommented) assignment for a key from "$CONF".
+conf_get_value() {
+  awk -v key="$1" '
+    /^[[:space:]]*#/ { next }
+    {
+      line = $0
+      sub(/^[[:space:]]*/, "", line)
+      sub(/^export[[:space:]]+/, "", line)
+      if (index(line, key "=") == 1) {
+        val = substr(line, length(key) + 2)
+        sub(/[[:space:]]+#.*$/, "", val)
+        sub(/^[[:space:]]+/, "", val)
+        sub(/[[:space:]]+$/, "", val)
+        if (length(val) >= 2) {
+          first = substr(val, 1, 1)
+          last = substr(val, length(val), 1)
+          if ((first == "\"" && last == "\"") || (first == "'"'"'" && last == "'"'"'")) {
+            val = substr(val, 2, length(val) - 2)
+          }
+        }
+        found = val
+      }
+    }
+    END { print found }
+  ' "$CONF"
+}
+
+check_existing_config() {
+  _primary_db="${DATA_DIR}/pgbackup.db"
+  _nested_db="${DATA_DIR}/data/pgbackup.db"
+  _cfg_database_url="$(conf_get_value DATABASE_URL)"
+  _cfg_db_path="$(conf_get_value DB_PATH)"
+  _cfg_allow_new="$(conf_get_value PGBACKUP_ALLOW_NEW_DB | tr '[:upper:]' '[:lower:]')"
+
+  if [ -f "$_primary_db" ] && [ -f "$_nested_db" ]; then
+    _primary_size="$(wc -c < "$_primary_db" | tr -d '[:space:]')"
+    _nested_size="$(wc -c < "$_nested_db" | tr -d '[:space:]')"
+    echo "WARNING: Duplicate SQLite database files detected on disk:" >&2
+    echo "  - ${_primary_db} (${_primary_size} bytes)" >&2
+    echo "  - ${_nested_db} (${_nested_size} bytes)" >&2
+    echo "  Verify DATABASE_URL in ${CONF} points to the intended database." >&2
+  fi
+
+  if [ -z "$_cfg_database_url" ]; then
+    if [ -s "$_primary_db" ] && [ ! -e "$_nested_db" ] && [ "$_cfg_db_path" != "$_primary_db" ]; then
+      _primary_size="$(wc -c < "$_primary_db" | tr -d '[:space:]')"
+      echo "ERROR: Existing SQLite database found at ${_primary_db} (${_primary_size} bytes)," >&2
+      echo "  but ${CONF} does not set DATABASE_URL (DB_PATH='${_cfg_db_path}')." >&2
+      echo "  Starting pgbackup without DATABASE_URL would look at ${_nested_db} instead." >&2
+      echo "  Update ${CONF} to set:" >&2
+      echo "    DATABASE_URL=sqlite://${_primary_db}" >&2
+      echo "  and remove legacy DB_PATH, then re-run the installer or restart the service." >&2
+      case "$_cfg_allow_new" in
+        1|true|yes) ;;
+        *) exit 1 ;;
+      esac
+    else
+      echo "WARNING: ${CONF} does not set DATABASE_URL (DB_PATH='${_cfg_db_path}')." >&2
+      echo "  Prefer an explicit absolute DATABASE_URL=sqlite://${_primary_db} instead of legacy DB_PATH." >&2
+    fi
+  fi
+}
+
 install_db_clients() {
   if [ "$INSTALL_DB_TOOLS" != "1" ]; then
     echo "Skipping automatic DB client tools installation (--no-db-tools)."
@@ -201,6 +264,7 @@ if [ ! -f "$CONF" ]; then
   cat > "$CONF" <<EOF
 ENCRYPTION_KEY=${KEY}
 SERVER_PORT=8086
+# Always keep an absolute DATABASE_URL=sqlite:///... (do not use legacy relative DB_PATH).
 DATABASE_URL=sqlite://${DATA_DIR}/pgbackup.db
 BACKUP_DIR=${DATA_DIR}/backups
 MAX_CONCURRENT_BACKUPS=6
@@ -208,6 +272,8 @@ MAX_CONCURRENT_BACKUPS_PER_SERVER=2
 EOF
   chmod 600 "$CONF"
   echo "Created config at $CONF (edit SERVER_PORT etc. as needed)."
+else
+  check_existing_config
 fi
 
 if has_systemd; then
